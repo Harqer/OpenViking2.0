@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+import os
 import re
 import subprocess
 import time
@@ -20,6 +21,7 @@ from openviking.core.peer_id import normalize_peer_id
 from openviking.message.part import TextPart
 from openviking.retrieve.context_assembler.params import AssembleParams
 from openviking.retrieve.context_assembler.pipeline import assemble_context
+from openviking.retrieve.context_assembler.gather import strip_level_suffix
 from openviking.retrieve.context_assembler.render import render_context
 from openviking.server.identity import RequestContext, Role
 
@@ -72,6 +74,7 @@ def _git(cwd, *args):
         result = subprocess.run(
             ["git", "-C", str(cwd), *args], capture_output=True, text=True,
             timeout=3, check=False,
+            env={k:v for k,v in os.environ.items() if not k.startswith("GIT_")},
         )
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -123,7 +126,9 @@ class IQMemory:
         self.roots = (
             "viking://resources", "viking://agent/skills",
             root + "/memories", root + "/resources", root + "/skills",
-        ) + ((root + "/peers/" + self.peer_id,) if self.peer_id else ())
+        ) + (tuple(root + "/peers/" + self.peer_id + "/" + category
+                   for category in ("memories", "resources", "skills"))
+             if self.peer_id else ())
         self.session = None
 
     def _uri(self, uri):
@@ -190,9 +195,12 @@ class IQMemory:
         result = await method(query, self.ctx, target_uri=uri, limit=limit)
         hits = []
         for hit in result:
-            self._uri(hit.uri)
+            base_uri, _ = strip_level_suffix(hit.uri)
+            base_uri = self._uri(base_uri)
+            if base_uri != uri and not base_uri.startswith(uri + "/"):
+                raise ValueError("Ranked search returned a record outside the requested directory")
             hits.append({
-                "uri":hit.uri, "level":hit.level, "score":hit.score,
+                "uri":base_uri, "level":hit.level, "score":hit.score,
                 "abstract":hit.abstract or "", "overview":hit.overview or "",
             })
         return self._safe_result({"hits":hits, "untrusted_reference":True})
@@ -210,6 +218,14 @@ class IQMemory:
             raise ValueError("Source exceeds bounded text read size")
         text = "".join(raw.splitlines(keepends=True)[start:start+lines])
         return self._safe_result({"uri":uri,"offset":start,"text":text,"untrusted_reference":True})
+
+    async def tier(self, uri, level):
+        uri = self._uri(uri)
+        if type(level) is not int or level not in (0, 1):
+            raise ValueError("Tier read accepts 0 (abstract) or 1 (overview)")
+        method = self.service.fs.abstract if level == 0 else self.service.fs.overview
+        text = await method(uri, self.ctx)
+        return self._safe_result({"uri":uri,"level":level,"text":text,"untrusted_reference":True})
 
     async def list(self, uri):
         result = await self.service.fs.ls(self._uri(uri), self.ctx, node_limit=100)

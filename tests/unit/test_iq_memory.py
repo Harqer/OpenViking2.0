@@ -29,6 +29,7 @@ def test_explicit_scope_never_falls_back():
     assert memory._uri("viking://resources/docs")
     for uri in (
         "viking://user/alice/peers/project-b/memories/events",
+        "viking://user/alice/peers/project-a/privacy/credential",
         "viking://user/alice/privacy/credential",
         "viking://user/alice/sessions",
         "viking://resources/../user/alice/privacy",
@@ -58,3 +59,16 @@ def test_capture_disabled_and_commit_status():
         assert "Unverified" in messages[1]["parts"][0].text
         assert (await memory.commit())["status"]=="completed"
     asyncio.run(run())
+
+
+def test_ranked_hits_normalize_tier_paths_and_enforce_requested_directory():
+    hit = SimpleNamespace(uri="viking://resources/a/.abstract.md",level=0,
+                          score=.9,abstract="summary",overview="")
+    service = SimpleNamespace(user=UserIdentifier("default","alice"),
+                              search=SimpleNamespace(find=AsyncMock(return_value=[hit])))
+    memory = IQMemory(service,peer_id="project-a")
+    result = asyncio.run(memory.find("task","viking://resources/a"))
+    assert result["hits"][0]["uri"] == "viking://resources/a"
+    hit.uri = "viking://resources/b/note.md"
+    with pytest.raises(ValueError):
+        asyncio.run(memory.find("task","viking://resources/a"))

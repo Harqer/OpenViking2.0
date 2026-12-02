@@ -34,3 +34,5 @@ opaque ACP inference are not implemented here.
 
 Tests: tests/unit/test_iq_memory.py. The real storage probe and full native
 regression remain acceptance gates.
+
+Ranked retrieval returns canonical base URIs for directory L0/L1 hits, and rejects results outside the requested directory. The explicit tier read uses the existing abstract/overview operations; exact file reads remain separate. Only the current peer's memory, resource and skill subtrees are exposed.
