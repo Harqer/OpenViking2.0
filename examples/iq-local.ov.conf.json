@@ -1,0 +1,40 @@
+{
+  "storage": {
+    "workspace": "./iq-context-data",
+    "vectordb": {
+      "backend": "local",
+      "dimension": 768
+    },
+    "agfs": {
+      "backend": "local",
+      "queuefs": {
+        "backend": "sqlite"
+      },
+      "pathlock": {
+        "provider": "filesystem"
+      }
+    }
+  },
+  "embedding": {
+    "dense": {
+      "provider": "ollama",
+      "model": "nomic-embed-text",
+      "api_base": "http://127.0.0.1:11434/v1",
+      "dimension": 768,
+      "input": "text"
+    }
+  },
+  "vlm": {
+    "provider": "iq",
+    "model": "REPLACE_WITH_SELECTED_IQ_MODEL",
+    "max_concurrent": 1,
+    "max_tokens": 8192,
+    "thinking": false
+  },
+  "rerank": {},
+  "telemetry": {
+    "tracer": {
+      "enabled": false
+    }
+  }
+}

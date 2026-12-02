@@ -259,6 +259,37 @@ class VLMConfig(BaseModel):
         self._migrate_legacy_config()
         self._normalize_credentials()
 
+        # IQ mode borrows an explicitly bound host adapter, never a credential
+        # or endpoint from configuration. Mixed-provider fallback would leak
+        # context into an independently configured model.
+        if self._resolve_provider_name() == "iq" or any(
+            c.provider == "iq" for c in self.credentials
+        ):
+            if (
+                self.provider != "iq"
+                or not self.model
+                or len(self.credentials) != 1
+                or self.credentials[0].provider != "iq"
+                or (self.credentials[0].model or self.model) != self.model
+                or any(name != "iq" for name in self.providers)
+                or self.default_provider not in (None, "iq")
+                or self.backup is not None
+            ):
+                raise ValueError("IQ mode requires one explicit provider and model binding")
+            credential = self.credentials[0]
+            if any(
+                getattr(obj, field, None)
+                for obj in (self, credential)
+                for field in (
+                    "api_key", "api_base", "api_version", "extra_headers",
+                    "extra_request_body", "forward_api_key", "reasoning_effort",
+                )
+            ) or self.providers.get("iq"):
+                raise ValueError("IQ mode does not accept provider credentials or endpoints")
+            if self.media.enabled:
+                raise ValueError("IQ mode currently supports text only")
+            return self
+
         skip_codex_auth_availability = bool(
             info.context and info.context.get("skip_codex_auth_availability")
         )
@@ -779,6 +810,10 @@ class VLMConfig(BaseModel):
 
     def is_available(self) -> bool:
         """Check if LLM is configured."""
+        if self._resolve_provider_name() == "iq":
+            from openviking.models.vlm.backends.iq_vlm import has_iq_binding
+
+            return has_iq_binding(self.model)
         if self._resolve_provider_name() == "openai-codex":
             has_codex_auth_available = _load_codex_auth_module().has_codex_auth_available
 

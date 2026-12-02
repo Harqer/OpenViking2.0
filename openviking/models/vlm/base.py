@@ -361,7 +361,12 @@ class VLMFactory:
         """
         provider = (config.get("provider") or config.get("backend") or "openai").lower()
 
-        if provider == "volcengine":
+        if provider == "iq":
+            from .backends.iq_vlm import IQVLM
+
+            return IQVLM(config)
+
+        elif provider == "volcengine":
             from .backends.volcengine_vlm import VolcEngineVLM
 
             return VolcEngineVLM(config)

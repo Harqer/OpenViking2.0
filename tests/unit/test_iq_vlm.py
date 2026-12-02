@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: AGPL-3.0
+import asyncio
+
+import pytest
+from pydantic import ValidationError
+
+from openviking.models.vlm.base import ToolCall, VLMResponse, UnsupportedMediaInputError
+from openviking.models.vlm.backends.iq_vlm import bind_iq_model
+from openviking_cli.utils.config.vlm_config import VLMConfig
+
+
+def test_iq_binding_has_no_credentials_and_preserves_structured_calls():
+    config = VLMConfig(provider="iq", model="selected", max_tokens=2048)
+    assert not config.is_available()
+    assert not config.api_key
+    with pytest.raises(RuntimeError):
+        config.get_completion("no model bound")
+    requests = []
+
+    def complete(request):
+        requests.append(request)
+        if request.tools:
+            return VLMResponse(
+                tool_calls=[ToolCall("call-1", "read", {"path": "note.md"})],
+                finish_reason="tool_calls",
+            )
+        return VLMResponse(content="local answer")
+
+    with bind_iq_model("selected", complete):
+        assert config.is_available()
+        assert config.get_completion("summarize") == "local answer"
+        tools = [{"type": "function", "function": {
+            "name": "read", "description": "read", "parameters": {"type": "object"}
+        }}]
+        messages = [{"role": "system", "content": "Use evidence"},
+                    {"role": "user", "content": "Find the file"}]
+        result = asyncio.run(config.get_completion_async(messages=messages, tools=tools))
+        assert result.tool_calls[0].id == "call-1"
+        assert result.tool_calls[0].arguments == {"path": "note.md"}
+        assert requests[-1].messages == messages
+        assert requests[-1].max_tokens == 2048
+        with pytest.raises(RuntimeError):
+            with bind_iq_model("other", complete):
+                pass
+        with pytest.raises(UnsupportedMediaInputError):
+            config.get_vision_completion("image")
+    assert not config.is_available()
+    with pytest.raises(RuntimeError):
+        config.get_completion("binding closed")
+
+
+@pytest.mark.parametrize("extra", [
+    {"api_key": "forbidden"}, {"api_base": "https://example.invalid"},
+    {"credentials": [{"provider": "iq"}, {"provider": "openai", "api_key": "forbidden"}]},
+    {"media": {"enabled": True}},
+])
+def test_iq_mode_rejects_credentials_and_fallback(extra):
+    with pytest.raises(ValidationError):
+        VLMConfig(provider="iq", model="selected", **extra)
+
+
+def test_unbound_model_and_unregistered_tool_fail_closed():
+    config = VLMConfig(provider="iq", model="selected")
+
+    def complete(_):
+        return VLMResponse(tool_calls=[ToolCall("1", "unlisted", {})], finish_reason="tool_calls")
+
+    with bind_iq_model("other", complete):
+        assert not config.is_available()
+        with pytest.raises(RuntimeError):
+            config.get_completion("wrong model")
+    with bind_iq_model("selected", complete):
+        with pytest.raises(ValueError):
+            config.get_completion("unknown tool")
