@@ -93,3 +93,29 @@ Known boundaries: full transitive dependency/egress audit, native build and
 live integration tests are outstanding; no wholesale extraction or upgrade
 of the 300+ differing upstream files is attempted. The AGPL-3.0 license and
 upstream notices remain intact. Review obligations before distribution.
+
+
+## Runnable embedded entry point and acceptance probe
+
+The embedded service lifecycle is available through
+openviking.config.iq.open_iq_context. Pass the existing operator-selected
+IQ LLMClient and its verified context window. With no client, omit both
+vlm and query_planner and use vectors_only ingestion. The helper is for a
+dedicated single-owner process, and does not start an HTTP listener.
+The IQ-mode startup guard rejects a separate planner, cloud vector or
+filesystem storage, disabled process locks, configured rerank providers,
+and nonlocal embedding endpoints. HTTP startup rejects the IQ provider.
+
+From the installed OpenViking checkout, with Ollama running:
+
+    python examples/iq_context_probe.py
+
+The probe imports two synthetic Markdown directories into a temporary
+native database, verifies scoped L2 vector retrieval and exact source
+reading, closes the engine, reopens it, and verifies persistence. It
+does not require an LLM or import user files. A failed check raises an
+error; the script has not been executed by the repository audit.
+
+The host entry point has to be integrated into IQ's running process
+before a terminal / Studio session can select this backend. The existing
+Typed Graph backend is not modified by this branch.

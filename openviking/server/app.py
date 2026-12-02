@@ -321,9 +321,16 @@ def create_app(
         _configure_default_executor(config)
         owns_service = service is None
         if owns_service:
+            ov_config = get_openviking_config()
+            if ov_config.vlm.provider == "iq" or ov_config.get_query_planner().provider == "iq":
+                raise RuntimeError("IQ provider is embedded-only; do not expose it through HTTP")
             service = OpenVikingService()
 
         assert service is not None
+        if isinstance(service, OpenVikingService):
+            ov_config = service._config
+            if ov_config.vlm.provider == "iq" or ov_config.get_query_planner().provider == "iq":
+                raise RuntimeError("IQ provider is embedded-only; do not expose it through HTTP")
         if config.with_bot:
             service.compile.configure_local_backend(config.bot_api_url, bot_gateway_token)
         _configure_session_runtime(service)

@@ -83,6 +83,10 @@ class OpenVikingService:
             user=user,
             path=path,
         )
+        if config.vlm.provider == "iq" or config.get_query_planner().provider == "iq":
+            from openviking.config.iq import validate_iq_config
+
+            validate_iq_config(config)
         self._config = config
         self._agent_evolution_base_config = config.agent_evolution.model_copy(deep=True)
         self._user = user or UserIdentifier(config.default_account, config.default_user)

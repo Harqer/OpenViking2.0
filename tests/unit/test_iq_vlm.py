@@ -72,3 +72,20 @@ def test_unbound_model_and_unregistered_tool_fail_closed():
     with bind_iq_model("selected", complete):
         with pytest.raises(ValueError):
             config.get_completion("unknown tool")
+
+
+def test_local_profile_and_query_planner_are_pinned():
+    import json
+    from pathlib import Path
+    from openviking.config.iq import validate_iq_config
+    from openviking_cli.utils.config.open_viking_config import OpenVikingConfig
+
+    path = Path(__file__).resolve().parents[2] / "examples" / "iq-local.ov.conf.json"
+    config = OpenVikingConfig.from_dict(json.loads(path.read_text()))
+    assert config.embedding.dimension == 768
+    validate_iq_config(config, require_binding=False)
+    with pytest.raises(RuntimeError):
+        validate_iq_config(config)
+    config.query_planner = VLMConfig(provider="openai", model="other", api_key="fixture")
+    with pytest.raises(ValueError):
+        validate_iq_config(config, require_binding=False)

@@ -6,7 +6,7 @@ Opaque ACP agents are not raw completion providers: they are not passed here.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 import json
 
 from openviking.models.vlm.backends.iq_vlm import IQRequest, bind_iq_model
@@ -124,3 +124,78 @@ def bind_harnessiq(client, *, context_window: int, output_tokens: int = 8192):
         make_iq_completion(client, context_window=context_window, output_tokens=output_tokens),
     ):
         yield
+
+
+def validate_iq_config(config, *, require_binding=True):
+    """No separate generation/embedding/rerank credentials in the local IQ mode."""
+    vlm = config.vlm
+    planner = config.get_query_planner()
+    if vlm.provider != "iq" and planner.provider != "iq":
+        return
+    if vlm.provider != "iq" or planner.provider != "iq" or planner.model != vlm.model:
+        raise ValueError("IQ mode requires the same selected model for generation and query planning")
+    if config.storage.vectordb.backend != "local" or config.storage.agfs.backend != "local":
+        raise ValueError("IQ embedded mode requires local vector and filesystem storage")
+    if config.storage.skip_process_lock:
+        raise ValueError("IQ embedded mode requires the existing storage process lock")
+    if config.rerank.is_available():
+        raise ValueError("Separate reranking providers are disabled in IQ embedded mode")
+    dense = config.embedding.dense
+    if (
+        dense is None or dense._effective_provider() != "ollama"
+        or dense.api_base not in (None, "http://127.0.0.1:11434/v1", "http://localhost:11434/v1")
+        or dense.api_key or dense.credentials
+        or config.embedding.sparse is not None
+    ):
+        raise ValueError("IQ embedded mode requires local keyless Ollama dense embeddings")
+    if require_binding and not vlm.is_available():
+        raise RuntimeError("Bind the selected IQ model before starting OpenViking")
+
+
+@asynccontextmanager
+async def open_iq_context(config_dict, *, client=None, context_window=None, output_tokens=8192):
+    """Open the real embedded engine for the lifetime of one trusted IQ host.
+
+    This wrapper intentionally requires a dedicated process (OV has global
+    configuration and filesystem instances). It neither starts an HTTP server
+    nor changes the caller's existing model authentication.
+    """
+    from openviking_cli.utils.config.open_viking_config import OpenVikingConfigSingleton
+    from openviking.service.core import OpenVikingService
+    from openviking.server.dependencies import get_service_or_none
+    from openviking.service.task_tracker import set_task_tracker
+    from openviking.storage import viking_fs as viking_fs_module
+
+    if get_service_or_none() is not None or OpenVikingConfigSingleton._instance is not None:
+        raise RuntimeError("Use a dedicated process for the embedded context engine")
+    config_dict = json.loads(json.dumps(config_dict))
+    if client is None:
+        if config_dict.get("vlm") or config_dict.get("query_planner"):
+            raise ValueError("Storage-only mode requires no generation provider")
+        scope = nullcontext()
+    else:
+        if context_window is None:
+            raise ValueError("The selected IQ model context window is required")
+        if config_dict.get("vlm", {}).get("model") != client.model:
+            raise ValueError("Local profile must match the selected IQ model")
+        if config_dict.get("vlm", {}).get("provider") != "iq":
+            raise ValueError("Use the explicit iq VLM provider")
+        scope = bind_harnessiq(
+            client, context_window=context_window, output_tokens=output_tokens
+        )
+    previous_fs = viking_fs_module._instance
+    service = None
+    with scope:
+        try:
+            config = OpenVikingConfigSingleton.initialize(config_dict=config_dict)
+            validate_iq_config(config)
+            service = OpenVikingService()
+            await service.initialize()
+            yield service
+        finally:
+            # Do not release a binding while its queued operations are live.
+            if service is not None:
+                await service.close()
+            set_task_tracker(None)
+            viking_fs_module._instance = previous_fs
+            OpenVikingConfigSingleton.reset_instance()
