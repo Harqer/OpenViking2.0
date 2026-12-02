@@ -121,3 +121,5 @@ before a terminal / Studio session can select this backend. The existing
 Typed Graph backend is not modified by this branch.
 
 IQ-mode cluster overrides cannot silently change the bound generation model, planner, storage or embedding configuration. Storage-only startup also validates the local backend settings. These are initial configuration and cluster-publication checks, not an OS network sandbox; do not enable remote parsers, external connectors or unreviewed runtime configuration sources.
+
+Both storage-only and model-bound embedded owners now pin the runtime configuration manager to the host's initial configuration. Nonempty persisted cluster/account overrides and external configuration providers are refused. Use a dedicated workspace without server overrides; this does not replace OS-level network isolation.

@@ -7,6 +7,7 @@ Opaque ACP agents are not raw completion providers: they are not passed here.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextvars import ContextVar
 import json
 
 from openviking.models.vlm.backends.iq_vlm import IQRequest, bind_iq_model
@@ -126,6 +127,11 @@ def bind_harnessiq(client, *, context_window: int, output_tokens: int = 8192):
         yield
 
 
+# Captured at runtime-config manager creation. Storage-only sessions have no
+# VLM provider marker, so checking provider == "iq" alone misses this mode.
+EMBEDDED_MODE = ContextVar("iq_embedded_mode", default=None)
+
+
 def validate_iq_config(config, *, require_binding=True, storage_only=False):
     """No separate generation/embedding/rerank credentials in the local IQ mode."""
     vlm = config.vlm
@@ -139,6 +145,9 @@ def validate_iq_config(config, *, require_binding=True, storage_only=False):
         raise ValueError("IQ embedded mode requires local vector and filesystem storage")
     if config.storage.skip_process_lock:
         raise ValueError("IQ embedded mode requires the existing storage process lock")
+    runtime = config.runtime_config
+    if runtime.source != "file" or runtime.module or runtime.params:
+        raise ValueError("IQ embedded mode requires the built-in local configuration source")
     if (
         config.cache is not None
         or config.storage.agfs.queuefs.backend not in ("sqlite", "sqlite3")
@@ -196,6 +205,7 @@ async def open_iq_context(config_dict, *, client=None, context_window=None, outp
     previous_fs = viking_fs_module._instance
     service = None
     with scope:
+        marker = EMBEDDED_MODE.set("storage-only" if client is None else "bound")
         try:
             config = OpenVikingConfigSingleton.initialize(config_dict=config_dict)
             validate_iq_config(config, storage_only=client is None)
@@ -204,8 +214,11 @@ async def open_iq_context(config_dict, *, client=None, context_window=None, outp
             yield service
         finally:
             # Do not release a binding while its queued operations are live.
-            if service is not None:
-                await service.close()
-            set_task_tracker(None)
-            viking_fs_module._instance = previous_fs
-            OpenVikingConfigSingleton.reset_instance()
+            try:
+                if service is not None:
+                    await service.close()
+                set_task_tracker(None)
+                viking_fs_module._instance = previous_fs
+                OpenVikingConfigSingleton.reset_instance()
+            finally:
+                EMBEDDED_MODE.reset(marker)

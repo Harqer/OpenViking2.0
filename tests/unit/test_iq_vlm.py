@@ -119,3 +119,22 @@ def test_runtime_cluster_cannot_switch_bound_provider():
     with bind_iq_model(config.vlm.model, lambda _: VLMResponse(content="fixture")):
         with pytest.raises(ValueError):
             _build_cluster(config, {"vlm": {"model": "different-model"}})
+
+
+
+def test_embedded_mode_pins_runtime_manager_configuration():
+    from unittest.mock import patch
+    from openviking.config.iq import EMBEDDED_MODE
+    from openviking.config.binding import manager_over_source
+
+    token = EMBEDDED_MODE.set("storage-only")
+    try:
+        with patch("openviking.config.binding.RuntimeConfigManager") as factory:
+            manager_over_source(object(), base_config=object())
+            hooks = factory.call_args.kwargs
+            with pytest.raises(ValueError):
+                hooks["build_config"](object(), {"vlm": {"provider": "openai"}})
+            with pytest.raises(ValueError):
+                hooks["build_account"]({"github": {"enabled": True}})
+    finally:
+        EMBEDDED_MODE.reset(token)

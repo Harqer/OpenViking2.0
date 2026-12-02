@@ -105,12 +105,28 @@ def manager_over_source(
     ``base_config`` is captured from the current singleton at construction time.
     """
     base = base_config or get_openviking_config()
+    from openviking.config.iq import EMBEDDED_MODE
+
+    mode = EMBEDDED_MODE.get()
+
+    def build_cluster(old, override):
+        # Host configuration is immutable during an embedded owner's lifetime.
+        # Do not let persisted settings reenable an independent model provider.
+        if mode is not None and override:
+            raise ValueError("Embedded IQ mode does not accept cluster overrides")
+        return _build_cluster(old, override)
+
+    def build_account(override):
+        if mode is not None and override:
+            raise ValueError("Embedded IQ mode does not accept account overrides")
+        return _build_account(override)
+
     return RuntimeConfigManager(
         source,
         base_config=base,
         get_config=get_openviking_config,
         set_config=set_openviking_config,
-        build_config=_build_cluster,
-        build_account=_build_account,
+        build_config=build_cluster,
+        build_account=build_account,
         validate_request=_validate_request,
     )
