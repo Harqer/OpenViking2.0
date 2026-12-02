@@ -45,7 +45,20 @@ def _build_cluster(old: OpenVikingConfig, override: dict) -> OpenVikingConfig:
         old.model_dump(by_alias=True, exclude_unset=True),
         override or {},
     )
-    return OpenVikingConfig.from_dict(merged)
+    result = OpenVikingConfig.from_dict(merged)
+    if old.vlm.provider == "iq" or old.get_query_planner().provider == "iq":
+        from openviking.config.iq import validate_iq_config
+
+        # The embedded host selects these resources at startup. Runtime
+        # overrides must not silently change provider, credentials or stores.
+        for field in ("vlm", "query_planner", "embedding", "rerank", "storage", "cache"):
+            before, after = getattr(old, field), getattr(result, field)
+            before = before.model_dump() if before is not None else None
+            after = after.model_dump() if after is not None else None
+            if before != after:
+                raise ValueError("IQ embedded configuration is pinned: " + field)
+        validate_iq_config(result)
+    return result
 
 
 def _build_account(override: Optional[dict]) -> AccountConfig:

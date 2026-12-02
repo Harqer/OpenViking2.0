@@ -89,3 +89,33 @@ def test_local_profile_and_query_planner_are_pinned():
     config.query_planner = VLMConfig(provider="openai", model="other", api_key="fixture")
     with pytest.raises(ValueError):
         validate_iq_config(config, require_binding=False)
+
+
+
+def test_storage_only_rejects_nonlocal_inference_dependencies():
+    import json
+    from pathlib import Path
+    from openviking.config.iq import validate_iq_config
+    from openviking_cli.utils.config.open_viking_config import OpenVikingConfig
+
+    path = Path(__file__).resolve().parents[2] / "examples" / "iq-local.ov.conf.json"
+    raw = json.loads(path.read_text())
+    raw.pop("vlm")
+    config = OpenVikingConfig.from_dict(raw)
+    validate_iq_config(config, storage_only=True)
+    config.embedding.dense.api_base = "https://example.invalid/v1"
+    with pytest.raises(ValueError):
+        validate_iq_config(config, storage_only=True)
+
+
+def test_runtime_cluster_cannot_switch_bound_provider():
+    import json
+    from pathlib import Path
+    from openviking.config.binding import _build_cluster
+    from openviking_cli.utils.config.open_viking_config import OpenVikingConfig
+
+    path = Path(__file__).resolve().parents[2] / "examples" / "iq-local.ov.conf.json"
+    config = OpenVikingConfig.from_dict(json.loads(path.read_text()))
+    with bind_iq_model(config.vlm.model, lambda _: VLMResponse(content="fixture")):
+        with pytest.raises(ValueError):
+            _build_cluster(config, {"vlm": {"model": "different-model"}})

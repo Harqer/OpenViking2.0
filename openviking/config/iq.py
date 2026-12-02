@@ -126,18 +126,26 @@ def bind_harnessiq(client, *, context_window: int, output_tokens: int = 8192):
         yield
 
 
-def validate_iq_config(config, *, require_binding=True):
+def validate_iq_config(config, *, require_binding=True, storage_only=False):
     """No separate generation/embedding/rerank credentials in the local IQ mode."""
     vlm = config.vlm
     planner = config.get_query_planner()
-    if vlm.provider != "iq" and planner.provider != "iq":
-        return
-    if vlm.provider != "iq" or planner.provider != "iq" or planner.model != vlm.model:
+    if storage_only:
+        if vlm._has_any_config() or planner._has_any_config():
+            raise ValueError("Storage-only mode cannot configure a generation provider")
+    elif vlm.provider != "iq" or planner.provider != "iq" or planner.model != vlm.model:
         raise ValueError("IQ mode requires the same selected model for generation and query planning")
     if config.storage.vectordb.backend != "local" or config.storage.agfs.backend != "local":
         raise ValueError("IQ embedded mode requires local vector and filesystem storage")
     if config.storage.skip_process_lock:
         raise ValueError("IQ embedded mode requires the existing storage process lock")
+    if (
+        config.cache is not None
+        or config.storage.agfs.queuefs.backend not in ("sqlite", "sqlite3")
+        or config.storage.agfs.pathlock.provider != "filesystem"
+        or config.storage.agfs.cachefs.backend != "local"
+    ):
+        raise ValueError("IQ embedded mode requires local cache, persistent queues and filesystem locks")
     if config.rerank.is_available():
         raise ValueError("Separate reranking providers are disabled in IQ embedded mode")
     dense = config.embedding.dense
@@ -145,10 +153,12 @@ def validate_iq_config(config, *, require_binding=True):
         dense is None or dense._effective_provider() != "ollama"
         or dense.api_base not in (None, "http://127.0.0.1:11434/v1", "http://localhost:11434/v1")
         or dense.api_key or dense.credentials
-        or config.embedding.sparse is not None
+        or config.embedding.sparse is not None or config.embedding.hybrid is not None
+        or config.embedding.allow_metadata_override
+        or config.storage.vectordb.dimension not in (0, config.embedding.dimension)
     ):
         raise ValueError("IQ embedded mode requires local keyless Ollama dense embeddings")
-    if require_binding and not vlm.is_available():
+    if require_binding and not storage_only and not vlm.is_available():
         raise RuntimeError("Bind the selected IQ model before starting OpenViking")
 
 
@@ -188,7 +198,7 @@ async def open_iq_context(config_dict, *, client=None, context_window=None, outp
     with scope:
         try:
             config = OpenVikingConfigSingleton.initialize(config_dict=config_dict)
-            validate_iq_config(config)
+            validate_iq_config(config, storage_only=client is None)
             service = OpenVikingService()
             await service.initialize()
             yield service

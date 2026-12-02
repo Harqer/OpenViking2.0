@@ -119,3 +119,5 @@ error; the script has not been executed by the repository audit.
 The host entry point has to be integrated into IQ's running process
 before a terminal / Studio session can select this backend. The existing
 Typed Graph backend is not modified by this branch.
+
+IQ-mode cluster overrides cannot silently change the bound generation model, planner, storage or embedding configuration. Storage-only startup also validates the local backend settings. These are initial configuration and cluster-publication checks, not an OS network sandbox; do not enable remote parsers, external connectors or unreviewed runtime configuration sources.
