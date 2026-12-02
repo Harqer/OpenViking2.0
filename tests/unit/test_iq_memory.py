@@ -72,3 +72,34 @@ def test_ranked_hits_normalize_tier_paths_and_enforce_requested_directory():
     hit.uri = "viking://resources/b/note.md"
     with pytest.raises(ValueError):
         asyncio.run(memory.find("task","viking://resources/a"))
+
+
+def test_native_skill_discovery_uses_both_roots_and_l0_only():
+    private = "viking://user/alice/skills/camera"
+    shared = "viking://agent/skills/camera"
+    finder = AsyncMock(side_effect=[
+        SimpleNamespace(skills=[SimpleNamespace(uri=private, score=.7)]),
+        SimpleNamespace(skills=[SimpleNamespace(uri=shared, score=.9)]),
+    ])
+    abstract = AsyncMock(return_value="name: camera\ndescription: Camera lifecycle")
+    service = SimpleNamespace(user=UserIdentifier("default", "alice"),
+                              search=SimpleNamespace(find_skills=finder),
+                              fs=SimpleNamespace(abstract=abstract))
+    result = asyncio.run(IQMemory(service).find_skills("camera", 2))
+    assert [hit["root_uri"] for hit in result["skills"]] == [shared, private]
+    assert result["skills"][0]["skill_md_uri"] == shared + "/SKILL.md"
+    assert [call.kwargs["target_uri"] for call in finder.await_args_list] == [
+        "viking://user/alice/skills", "viking://agent/skills"]
+    assert all(call.kwargs["level"] == [0] for call in finder.await_args_list)
+
+
+def test_native_skill_discovery_rejects_cross_scope_and_invalid_limits():
+    finder = AsyncMock(return_value=SimpleNamespace(skills=[
+        SimpleNamespace(uri="viking://agent/skills/camera", score=.9)]))
+    service = SimpleNamespace(user=UserIdentifier("default", "alice"),
+                              search=SimpleNamespace(find_skills=finder))
+    memory = IQMemory(service)
+    with pytest.raises(ValueError, match="outside"):
+        asyncio.run(memory.find_skills("camera"))
+    with pytest.raises(ValueError, match="limit"):
+        asyncio.run(memory.find_skills("camera", 21))

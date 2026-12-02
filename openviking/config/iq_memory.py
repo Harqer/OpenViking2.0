@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 from pathlib import Path
 import os
 import re
@@ -204,6 +205,46 @@ class IQMemory:
                 "abstract":hit.abstract or "", "overview":hit.overview or "",
             })
         return self._safe_result({"hits":hits, "untrusted_reference":True})
+
+    async def find_skills(self, query, limit=8):
+        """Native package-level L0 discovery; no generation or activation."""
+        from openviking.retrieve.skill_results import skill_root_uri
+        import yaml
+
+        if not isinstance(query, str) or not query.strip() or len(query) > 2000:
+            raise ValueError("Invalid skill search query")
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("Skill search limit must be 1..20")
+        roots = (canonical_user_root(self.ctx) + "/skills", "viking://agent/skills")
+        candidates = {}
+        for scope in roots:
+            result = await self.service.search.find_skills(
+                query=query, ctx=self.ctx, target_uri=self._uri(scope),
+                limit=limit, level=[0],
+            )
+            for hit in result.skills:
+                root = self._uri(skill_root_uri(hit.uri))
+                if not root.startswith(scope + "/"):
+                    raise ValueError("Skill search returned a package outside the requested root")
+                score = float(hit.score)
+                if not math.isfinite(score):
+                    raise ValueError("Invalid skill search score")
+                if root in candidates and candidates[root]["score"] >= score:
+                    continue
+                # L0 is native SkillProcessor metadata, not an arbitrary hit snippet.
+                meta = yaml.safe_load(await self.service.fs.abstract(root, ctx=self.ctx))
+                if not isinstance(meta, dict):
+                    raise ValueError("Invalid skill metadata")
+                name = root.rsplit("/", 1)[-1]
+                if meta.get("name") != name or not isinstance(meta.get("description"), str):
+                    raise ValueError("Skill metadata does not match its canonical package")
+                candidates[root] = {
+                    "name": name, "description": meta["description"],
+                    "root_uri": root, "skill_md_uri": root + "/SKILL.md",
+                    "score": score,
+                }
+        ranked = sorted(candidates.values(), key=lambda item: (-item["score"], item["root_uri"]))
+        return self._safe_result({"skills": ranked[:limit], "untrusted_reference": True})
 
     async def read(self, uri, start=0, lines=100):
         uri = self._uri(uri)
