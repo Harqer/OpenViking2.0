@@ -1266,3 +1266,52 @@ async def test_xiaomei_snapshot_does_not_hide_errors_or_truncation():
     client.ls.return_value = [{}] * 1000
     with pytest.raises(AssertionError, match="截断"):
         await script._snapshot_memory_dir(client, "viking://user/xiaomei/memories")
+
+
+@pytest.mark.asyncio
+async def test_close_memory_runner_drains_admitted_work_and_refuses_new_work():
+    runner = MemoryCompileRunner(SimpleNamespace())
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def worker():
+        started.set()
+        await release.wait()
+
+    pending = asyncio.create_task(worker())
+    runner._running.add(pending)
+    pending.add_done_callback(runner._running.discard)
+    await started.wait()
+    closing = asyncio.create_task(runner.close())
+    await asyncio.sleep(0)
+    try:
+        assert not closing.done()
+        with pytest.raises(RuntimeError, match="closing"):
+            await runner.create(target="viking://user/u1/memories",
+                                instruction=None, ctx=_ctx())
+    finally:
+        release.set()
+        await closing
+    assert pending.done()
+    assert not runner._running
+
+
+@pytest.mark.asyncio
+async def test_cancelled_before_memory_worker_start_never_consolidates(monkeypatch):
+    store = SimpleNamespace(create=AsyncMock(), update=AsyncMock(),
+                            get=AsyncMock(return_value=None),
+                            list=AsyncMock(return_value=[]), delete=AsyncMock())
+    tracker = TaskTracker(store)
+    ctx = _ctx()
+    owner = dict(account_id=ctx.account_id, user_id=ctx.user.user_id)
+    task = await tracker.create("compile", **owner)
+    monkeypatch.setattr("openviking.service.memory_compile.get_task_tracker", lambda: tracker)
+    cancelled = await tracker.cancel(task.task_id, **owner)
+    assert cancelled.status == TaskStatus.CANCELLED
+    runner = MemoryCompileRunner(SimpleNamespace())
+    consolidate = AsyncMock()
+    monkeypatch.setattr(runner, "_consolidate", consolidate)
+    await runner._run(task_id=task.task_id, target="viking://user/u1/memories",
+                      memory_type=None, peer_id=None, instruction=None, ctx=ctx)
+    consolidate.assert_not_awaited()
+    assert (await tracker.get(task.task_id, **owner)).status == TaskStatus.CANCELLED
+    assert not tracker.has_work(task.task_id)

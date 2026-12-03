@@ -19,7 +19,7 @@ from openviking.core.path_variables import resolve_path_variables
 from openviking.core.uri_validation import validate_request_viking_uri
 from openviking.server.identity import RequestContext
 from openviking.service.fs_service import FSService
-from openviking.service.task_tracker import TaskRecord, get_task_tracker
+from openviking.service.task_tracker import TaskRecord, TaskStatus, get_task_tracker
 from openviking.service.task_work_index import bind_task_context
 from openviking.session.memory.consolidation_context_provider import (
     ConsolidationExtractContextProvider,
@@ -110,11 +110,33 @@ class MemoryCompileRunner:
         self._vikingdb = vikingdb
         # Keep strong references so background tasks are not garbage collected.
         self._running: set[asyncio.Task[None]] = set()
+        self._lifecycle_lock = asyncio.Lock()
+        self._closing = False
 
     def set_vikingdb(self, vikingdb: Any) -> None:
         self._vikingdb = vikingdb
 
+    async def close(self) -> None:
+        """Drain admitted work before the service releases its model and filesystem."""
+        async with self._lifecycle_lock:
+            self._closing = True
+            running = tuple(self._running)
+        if running:
+            await asyncio.gather(*running)
+
     async def create(
+        self,
+        *,
+        target: str,
+        instruction: Optional[str],
+        ctx: RequestContext,
+    ) -> TaskRecord:
+        async with self._lifecycle_lock:
+            if self._closing:
+                raise RuntimeError("Memory consolidation runner is closing")
+            return await self._create(target=target, instruction=instruction, ctx=ctx)
+
+    async def _create(
         self,
         *,
         target: str,
@@ -213,6 +235,13 @@ class MemoryCompileRunner:
                     user_id=ctx.user.user_id,
                     stage="consolidating",
                 )
+                # A cancellation can settle before this coroutine registers as
+                # active. start() is deliberately a no-op for terminal records.
+                current = await tracker.get(
+                    task_id, account_id=ctx.account_id, user_id=ctx.user.user_id
+                )
+                if current is None or current.status != TaskStatus.RUNNING:
+                    return
                 with bind_task_context(task_id, ctx.account_id, ctx.user.user_id):
                     result = await self._consolidate(
                         target=target,

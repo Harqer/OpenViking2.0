@@ -612,6 +612,9 @@ class OpenVikingService:
 
     async def close(self) -> None:
         """Close OpenViking and release resources."""
+        # The memory runner can still use the bound VLM, native filesystem
+        # and queues. Drain direct consolidation work before closing them.
+        await self._compile_service.close_memory_runner()
         await self._resource_service.close_background_tasks()
 
         if self._runtime_config_manager:

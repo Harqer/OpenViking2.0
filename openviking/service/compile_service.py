@@ -285,6 +285,10 @@ class CompileService:
         """Install the in-process memory-consolidation runner for `--skill memory`."""
         self._memory_runner = MemoryCompileRunner(self._fs, vikingdb=vikingdb)
 
+    async def close_memory_runner(self) -> None:
+        if self._memory_runner is not None:
+            await self._memory_runner.close()
+
     @property
     def poll_interval_seconds(self) -> float:
         return self._endpoint().poll_interval_ms / 1000.0
